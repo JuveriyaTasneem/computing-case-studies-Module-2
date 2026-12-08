@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Agriculture — Edge Irrigation Control (MQTT)</title>
+<style>
+  :root{--bg:#070d0a;--panel:#0e1714;--panel2:#0b1310;--line:#1c2c26;--text:#e6f5ec;--muted:#7f9a8c;
+    --green:#38e08a;--amber:#ffb648;--red:#ff5b6e;--blue:#5cc8ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(900px 500px at 80% -10%,#10301f 0%,var(--bg) 65%);color:var(--text);
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:22px 20px 40px}
+  .wrap{max-width:1220px;margin:0 auto}
+  header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin-bottom:18px}
+  h1{font-size:22px;margin:0;letter-spacing:-.02em}
+  .sub{color:var(--muted);font-size:13px;margin-top:4px}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .seg{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .seg button{background:none;border:0;color:var(--muted);padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit}
+  .seg button.on{background:#16352a;color:var(--green)}
+  .link{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:12.5px;cursor:pointer;user-select:none}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 10px currentColor;color:var(--green)}
+  .dot.down{background:var(--red);color:var(--red)}
+  .grid{display:grid;grid-template-columns:1.55fr 1fr;gap:16px}
+  @media(max-width:980px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .panel h2{font-size:12px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);margin:0 0 12px;font-weight:700}
+  canvas{width:100%;display:block;border-radius:10px;background:var(--panel2)}
+  .zones{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+  @media(max-width:600px){.zones{grid-template-columns:1fr}}
+  .zone{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .zone .top{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}
+  .zone .val{font-size:26px;font-weight:700;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+  .bar{height:6px;border-radius:99px;background:#16241e;overflow:hidden;margin:8px 0 10px}
+  .bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .15s linear,background .3s}
+  .pump{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}
+  .pump .led{width:8px;height:8px;border-radius:50%;background:#33473d}
+  .pump.on{color:var(--amber)}
+  .pump.on .led{background:var(--amber);box-shadow:0 0 10px var(--amber)}
+  .log{height:298px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.5}
+  .log div{padding:4px 2px;border-bottom:1px solid #132019;display:flex;gap:8px;align-items:baseline}
+  .log .t{color:#4f6b5c;flex:0 0 62px}
+  .log .tp{color:#79c9a4;flex:0 0 auto}
+  .log .pl{color:#cfe6da}
+  .log .sys{color:var(--red)}
+  .controls{display:grid;grid-template-columns:repeat(2,1fr);gap:12px 16px;margin-top:14px}
+  .ctl label{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:6px}
+  .ctl b{color:var(--text);font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:#38e08a}
+  .stat{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #14211b;font-size:12.5px}
+  .stat span{color:var(--muted)}
+  .stat b{font-variant-numeric:tabular-nums}
+  .warn{margin-top:12px;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.5;border:1px solid;display:none}
+  .warn.show{display:block}
+  .warn.red{background:#2a1116;border-color:#5b2230;color:#ffb3bd}
+  .btn{background:#16352a;border:1px solid #235d45;color:var(--green);font-family:inherit;font-size:12px;font-weight:700;
+    padding:8px 14px;border-radius:10px;cursor:pointer}
+  .btn:hover{background:#1b4535}
+  .note{color:#5f7a6d;font-size:11.5px;margin-top:10px;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Smart Agriculture — Edge Irrigation Controller</h1>
+      <div class="sub">Soil moisture → MQTT → edge rule engine → pump, with cloud-only comparison</div>
+    </div>
+    <div class="toolbar">
+      <div class="seg" id="modeSeg">
+        <button data-mode="edge" class="on">Edge node</button>
+        <button data-mode="cloud">Cloud-only</button>
+      </div>
+      <div class="link" id="linkBtn"><span class="dot" id="linkDot"></span><span id="linkTxt">WAN link up</span></div>
+      <button class="btn" id="resetBtn">Reset run</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <h2>Soil moisture % (live) — threshold band 30 / 40</h2>
+        <canvas id="chart" height="240"></canvas>
+        <div class="zones" id="zones"></div>
+      </div>
+    </div>
+    <div>
+      <div class="panel">
+        <h2>MQTT bus — farm/zone{n}/...</h2>
+        <div class="log" id="log"></div>
+        <div class="warn red" id="warn"></div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h2>Decision engine</h2>
+        <div class="stat"><span>Active controller</span><b id="sMode">Edge node (local)</b></div>
+        <div class="stat"><span>Decision latency</span><b id="sLat">—</b></div>
+        <div class="stat"><span>Pump commands sent</span><b id="sCmds">0</b></div>
+        <div class="stat"><span>WAN traffic (telemetry)</span><b id="sWan">0 kB</b></div>
+        <div class="controls">
+          <div class="ctl"><label>Pump ON below <b id="loV">30%</b></label><input id="lo" type="range" min="15" max="40" value="30"></div>
+          <div class="ctl"><label>Pump OFF at <b id="hiV">40%</b></label><input id="hi" type="range" min="35" max="60" value="40"></div>
+          <div class="ctl"><label>WAN round trip <b id="rttV">? ms</b></label><input id="rtt" type="range" min="40" max="1500" value="600" step="20"></div>
+          <div class="ctl"><label>Sim speed <b id="spdV">1×</b></label><input id="spd" type="range" min="1" max="30" value="1"></div>
+        </div>
+        <div class="note">Hysteresis prevents chattering near the cut-off. In cloud-only mode every reading and every command crosses the WAN, so pump actuation waits for the round trip — and stalls entirely when the link drops.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const LOW_DEFAULT = 30, HIGH_DEFAULT = 40;
+const cfg = { mode:'edge', linkUp:true, low:30, high:40, rtt:600, speed:1 };
+let simT = 0, cmds = 0, wanBytes = 0, latencies = [];
+const zones = [
+  { id:1, m:52, pump:false, dry:0.42, wet:1.9 },
+  { id:2, m:34, pump:false, dry:0.55, wet:2.4 },
+  { id:3, m:61, pump:false, dry:0.33, wet:1.6 }
+];
+const hist = zones.map(()=>[]);
+const MAXH = 260;
+let pending = [];   // commands in flight over the WAN
+
+/* ---------- UI ---------- */
+const zoneEls = zones.map(z=>{
+  const d = document.createElement('div');
+  d.className='zone';
+  d.innerHTML = `<div class="top"><span>Zone ${z.id}</span><span>farm/zone${z.id}/moisture</span></div>
+    <div class="val" data-v>--</div><div class="bar"><i data-bar></i></div>
+    <div class="pump" data-pump><span class="led"></span><span data-ptxt>PUMP OFF</span></div>`;
+  $('#zones').appendChild(d);
+  return { root:d, val:d.querySelector('[data-v]'), bar:d.querySelector('[data-bar]'), pump:d.querySelector('[data-pump]'), ptxt:d.querySelector('[data-ptxt]') };
+});
+
+const logEl = $('#log');
+function logLine(topic, payload, cls){
+  const d=document.createElement('div');
+  const ts = (simT).toFixed(1).padStart(5,'0');
+  d.innerHTML = `<span class="t">${ts}s</span><span class="tp ${cls||''}">${topic}</span><span class="pl">${payload}</span>`;
+  logEl.prepend(d);
+  while(logEl.children.length>90) logEl.lastChild.remove();
+}
+
+/* ---------- controls ---------- */
+document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{
+  cfg.mode = b.dataset.mode;
+  document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));
+  $('#sMode').textContent = cfg.mode==='edge' ? 'Edge node (local)' : 'Cloud controller';
+  pending = [];
+  logLine('sys/control-mode', cfg.mode==='edge' ? 'control loop moved to edge node' : 'control loop moved to cloud', 'sys');
+  evalWarn();
+});
+$('#linkBtn').onclick = ()=>{
+  cfg.linkUp = !cfg.linkUp;
+  $('#linkDot').classList.toggle('down', !cfg.linkUp);
+  $('#linkTxt').textContent = cfg.linkUp ? 'WAN link up' : 'WAN link DOWN';
+  logLine('sys/wan', cfg.linkUp ? 'link restored' : 'link lost — no cloud reachability', 'sys');
+  if(cfg.linkUp){ pending.forEach(p=>p.fire()); pending = []; }
+  evalWarn();
+};
+$('#lo').oninput = e => { cfg.low = +e.target.value; $('#loV').textContent = cfg.low+'%'; if(cfg.high<=cfg.low){cfg.high=cfg.low+5; $('#hi').value=cfg.high; $('#hiV').textContent=cfg.high+'%';} };
+$('#hi').oninput = e => { cfg.high = +e.target.value; $('#hiV').textContent = cfg.high+'%'; if(cfg.high<=cfg.low){cfg.low=cfg.high-5; $('#lo').value=cfg.low; $('#loV').textContent=cfg.low+'%';} };
+$('#rtt').oninput = e => { cfg.rtt = +e.target.value; $('#rttV').textContent = cfg.rtt+' ms'; };
+$('#spd').oninput = e => { cfg.speed = +e.target.value; $('#spdV').textContent = cfg.speed+'×'; };
+$('#resetBtn').onclick = ()=>{
+  simT=0; cmds=0; wanBytes=0; latencies=[]; pending=[]; logEl.innerHTML='';
+  zones.forEach((z,i)=>{ z.m = [52,34,61][i]; z.pump=false; hist[i].length=0; });
+  $('#sCmds').textContent='0'; $('#sWan').textContent='0 kB'; $('#sLat').textContent='—';
+  logLine('sys/boot','edge node online · subscribed farm/+/moisture','sys');
+};
+
+/* ---------- decision engine ---------- */
+function desiredPump(z){ return z.pump ? !(z.m >= cfg.high) : (z.m < cfg.low); }
+
+function issueCommand(z, on){
+  const t0 = performance.now();
+  const cmd = on ? 'ON' : 'OFF';
+  logLine(`farm/zone${z.id}/pump/cmd`, `"${cmd}"  (moisture ${z.m.toFixed(1)}%)`);
+  cmds++;
+  if(cfg.mode === 'edge'){
+    const lat = 4 + Math.random()*9;              // local inference + relay
+    latencies.push(lat);
+    z.pump = on;
+    $('#sLat').textContent = lat.toFixed(1)+' ms';
+    $('#sCmds').textContent = cmds;
+    wanBytes += 70;                               // summary record only
+  } else {
+    logLine(`cloud/farm/zone${z.id}`, `moisture ${z.m.toFixed(1)}% → uplink`, 'sys');
+    const apply = ()=>{
+      const lat = cfg.rtt + 20 + Math.random()*40;
+      latencies.push(lat);
+      z.pump = on;
+      $('#sLat').textContent = lat.toFixed(0)+' ms';
+      $('#sCmds').textContent = cmds;
+      logLine(`farm/zone${z.id}/pump`, `cloud decision applied: ${cmd}`, 'sys');
+    };
+    if(cfg.linkUp) setTimeout(apply, Math.max(30, cfg.rtt * 0.5 / cfg.speed));
+    else pending.push({ fire: apply });
+  }
+  evalWarn();
+}
+
+function evalWarn(){
+  const starved = zones.some(z => z.m < cfg.low - 6 && !z.pump);
+  const w = $('#warn');
+  if(cfg.mode==='cloud' && !cfg.linkUp && starved){
+    w.className='warn red show';
+    w.textContent = 'Irrigation stalled: a zone is below threshold but the cloud controller is unreachable. The pump only starts when the WAN link returns.';
+  } else if(cfg.mode==='cloud' && starved){
+    w.className='warn red show';
+    w.textContent = 'Zone under threshold — pump command is still crossing the WAN ('+cfg.rtt+' ms round trip).';
+  } else { w.className='warn'; w.textContent=''; }
+}
+
+/* ---------- simulation ---------- */
+let acc = 0;
+function step(dt){                                  // dt = simulated seconds
+  simT += dt;
+  zones.forEach((z,i)=>{
+    if(z.pump) z.m += z.wet*dt;
+    else z.m -= z.dry*dt * (0.6 + Math.random()*0.8);
+    z.m = Math.max(6, Math.min(95, z.m));
+    hist[i].push(z.m); if(hist[i].length>MAXH) hist[i].shift();
+    // publish telemetry (every ~1.5 simulated seconds)
+    acc += dt;
+    if(acc >= 1.5){
+      logLine(`farm/zone${z.id}/moisture`, `{ "moisture": ${z.m.toFixed(1)} }`);
+      wanBytes += cfg.mode==='edge' ? 34 : 34;
+    }
+    // local (or cloud) rule evaluation
+    const want = desiredPump(z);
+    if(want !== z.pump && !z._inflight){
+      z._inflight = true;
+      issueCommand(z, want);
+      setTimeout(()=>{ z._inflight = false; }, cfg.mode==='edge' ? 60 : Math.max(120, cfg.rtt/cfg.speed)+60);
+    }
+  });
+  acc = acc % 1.5;
+  render();
+}
+
+/* ---------- render ---------- */
+const cv = $('#chart'), ctx = cv.getContext('2d');
+function fit(){
+  const r = cv.getBoundingClientRect(), dpr = devicePixelRatio||1;
+  cv.width = r.width*dpr; cv.height = 240*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize', fit);
+
+function render(){
+  zones.forEach((z,i)=>{
+    const e = zoneEls[i];
+    e.val.textContent = z.m.toFixed(1)+'%';
+    e.val.style.color = z.m < cfg.low ? '#ffb648' : '#e6f5ec';
+    e.bar.style.width = Math.min(100, z.m)+'%';
+    e.bar.style.background = z.pump ? 'linear-gradient(90deg,#5cc8ff,#38e08a)' : '#5cc8ff';
+    e.pump.classList.toggle('on', z.pump);
+    e.ptxt.textContent = z.pump ? 'PUMP ON' : 'PUMP OFF';
+  });
+  $('#sWan').textContent = (wanBytes/1024).toFixed(1)+' kB';
+
+  const W = cv.clientWidth, H = 240, pad = 26;
+  ctx.clearRect(0,0,W,H);
+  const y = v => H - pad - (v/100)*(H-pad*2);
+  ctx.strokeStyle='#16241e'; ctx.lineWidth=1;
+  for(let v=0; v<=100; v+=20){ ctx.beginPath(); ctx.moveTo(0,y(v)); ctx.lineTo(W,y(v)); ctx.stroke();
+    ctx.fillStyle='#456252'; ctx.font='10px ui-monospace'; ctx.fillText(v+'%',4,y(v)-4); }
+  // threshold band
+  ctx.fillStyle='rgba(56,224,138,.06)';
+  ctx.fillRect(0, y(cfg.high), W, y(cfg.low)-y(cfg.high));
+  ctx.setLineDash([4,4]); ctx.strokeStyle='#2f6b52';
+  ctx.beginPath(); ctx.moveTo(0,y(cfg.low)); ctx.lineTo(W,y(cfg.low)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0,y(cfg.high)); ctx.lineTo(W,y(cfg.high)); ctx.stroke();
+  ctx.setLineDash([]);
+
+  const cols = ['#5cc8ff','#38e08a','#ffb648'];
+  hist.forEach((h,i)=>{
+    if(h.length<2) return;
+    ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath();
+    const n = MAXH;
+    h.forEach((v,k)=>{ const x = W - (h.length-1-k)*(W/n); k? ctx.lineTo(x,y(v)) : ctx.moveTo(x,y(v)); });
+    ctx.stroke();
+  });
+}
+
+/* ---------- loop ---------- */
+setInterval(()=>{ const dt = 0.1*cfg.speed; step(dt); }, 100);
+fit();
+logLine('sys/boot','edge node online · subscribed farm/+/moisture','sys');
+render();
+</script>
+</body>
+</html>
